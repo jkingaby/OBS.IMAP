@@ -7,6 +7,8 @@ public sealed class LocalOptions
 
 public sealed class RemoteOptions
 {
+    internal const string MoveScope = "mail.move";
+
     public string Issuer { get; set; } = "";
     public string Audience { get; set; } = "";
     public string ResourceUrl { get; set; } = "";
@@ -27,9 +29,13 @@ public sealed class RemoteOptions
             || !System.Net.IPAddress.TryParse(ListenAddress, out _)
             || AllowedHosts is null || AllowedHosts.Length == 0 || AllowedHosts.Any(h => string.IsNullOrWhiteSpace(h) || h.Contains('*') || h.Contains('/') || h.Contains(':'))
             || AllowedOrigins is null || AllowedOrigins.Any(o => !IsHttps(o))
-            || Grants is null || Grants.Any(g => g is null || string.IsNullOrWhiteSpace(g.Subject) || g.Subject.Length > 512 || g.AccountIds is null)
+            || Grants is null || Grants.Any(g => g is null || string.IsNullOrWhiteSpace(g.Subject) || g.Subject.Length > 512
+                || g.AccountIds is null || g.MoveAccountIds is null
+                || g.MoveAccountIds.Except(g.AccountIds, StringComparer.Ordinal).Any())
             || Grants.Select(g => g.Subject).Distinct(StringComparer.Ordinal).Count() != Grants.Length)
             throw new InvalidOperationException("Invalid remote configuration. HTTPS issuer/resource, explicit hosts, unique subject grants and valid listener settings are required.");
+        if (RequiredScope == MoveScope && Grants.Any(g => g.MoveAccountIds.Length > 0))
+            throw new InvalidOperationException("The read scope must differ from the move scope when remote moves are granted.");
     }
 
     private static bool IsHttps(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
@@ -41,4 +47,5 @@ public sealed class RemoteGrant
 {
     public string Subject { get; set; } = "";
     public string[] AccountIds { get; set; } = [];
+    public string[] MoveAccountIds { get; set; } = [];
 }

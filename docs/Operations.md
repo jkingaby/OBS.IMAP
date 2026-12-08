@@ -35,6 +35,12 @@ Compose mounts redacted `examples/remote.json`; replace its values before use. I
 
 ChatGPT access depends on the target workspace's custom MCP feature and authorization-server compatibility. Use a reachable HTTPS endpoint or a supported Secure MCP Tunnel; a tunnel does not grant mailbox authorization. Follow [the official-source compatibility notes](ClientCompatibility.md). No universal ChatGPT support claim is made without testing the target workspace.
 
+### Enable remote message moves
+
+On the mailbox entry in `Connector.Accounts`, set `"Writes": { "Move": true }` or add `"Move": true` to its existing block. In the authenticated user's `Remote.Grants` entry, add `"MoveAccountIds": ["account-id"]` using the exact ID already in `AccountIds`. Restart the HTTP host with the updated executable and configuration.
+
+In Auth0, add `mail.move` under the API's **Permissions** and grant it to the ChatGPT OAuth client under **Application Access → User-delegated access**. In ChatGPT's plugin OAuth settings, request both `mail.read` and `mail.move`, reconnect to obtain a new token, and refresh the discovered tools. Test with one disposable message and an existing test folder in the same mailbox. To revoke remote moves for a user, remove its move grant and restart the connector.
+
 ## Maintenance and troubleshooting
 
 Read tool errors expose a safe code and generated correlation ID. `authentication_failed` calls for checking provider credentials/token expiry; `access_denied` calls for account grants or outbound network policy; `stale_reference` calls for rediscovering the folder UIDVALIDITY; `invalid_cursor` calls for restarting the search. `limit_exceeded` means narrow the search, select less content, or review bounded limits. `provider_unavailable` covers safe transport/provider failures; certificate failures must be fixed by installing the correct CA chain in the OS trust store, never by disabling validation. A 401/403 HTTP response points to MCP token validity or scope/account identity policy, not mail credentials.

@@ -29,9 +29,11 @@ Local mode uses a fixed identity and an explicit permitted account list (default
 
 `Connector.SecretRoot` is an absolute directory; `Connector.SecretFiles` maps aliases to relative paths within it, for example `{ "personal": "personal-token" }` with `CredentialReference: "file:personal"`. Every ancestor must be protected: Linux ownership must be root or the service UID, directories cannot be group/other writable, and files cannot grant group/other access. Linux owner verification requires kernel/libc `statx` support and fails closed if unavailable. Windows rejects sensitive permissions/ownership for identities other than the service user, SYSTEM, Administrators and TrustedInstaller. Symlinks/reparse points and Linux special files are rejected. Shared temp/workspace directories can therefore be refused even if the individual file is restricted. Prefer a dedicated protected directory or environment injection. Same-user/administrator compromise remains outside the boundary.
 
-## Local MCP writes
+## MCP writes
 
 The four write tools are available over local stdio. Each operation defaults to disabled. Add a `Writes` block to an existing account in the protected configuration, then restart the connector and reconnect the MCP client. `Local.AllowedAccountIds` also applies. Remove the block or turn off individual flags and restart to revoke access. Discovery lists a tool only if a locally granted account enables it.
+
+The HTTP host can expose `move_message` when an account enables `Writes.Move` and at least one subject names it in `Remote.Grants[].MoveAccountIds`. A move grant must be a subset of that subject's `AccountIds`. Each move requires both the configured read scope and `mail.move` in the JWT. A remote move cannot target a recognized Trash folder. Sending, draft creation and trashing are available through local stdio.
 
 Example account properties to add alongside the existing IMAP settings:
 

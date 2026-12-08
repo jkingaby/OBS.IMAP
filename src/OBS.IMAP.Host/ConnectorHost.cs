@@ -32,9 +32,7 @@ public static class ConnectorHost
         AddWriteTool(nameof(MailWriteTools.SendMessage), policies.Any(writes => writes?.Send == true));
         if (tools.Count > 0)
         {
-            builder.Services.AddSingleton(services => new MailWriteTools(
-                (MailReadService)services.GetRequiredService<IMailReadService>(), services.GetRequiredService<IRequestAccessContext>(),
-                options, services.GetRequiredService<ILogger<MailWriteTools>>()));
+            AddWriteTools(builder.Services);
             mcp.WithTools(tools);
         }
         return builder.Build();
@@ -42,8 +40,7 @@ public static class ConnectorHost
         void AddWriteTool(string method, bool enabled)
         {
             if (enabled)
-                tools.Add(McpServerTool.Create(typeof(MailWriteTools).GetMethod(method)!,
-                    request => request.Services!.GetRequiredService<MailWriteTools>()));
+                tools.Add(CreateWriteTool(method));
         }
     }
 
@@ -53,6 +50,8 @@ public static class ConnectorHost
         ConfigurationValidator.Validate(options);
         remote.Validate();
         foreach (var grant in remote.Grants) ValidateGrants(options, grant.AccountIds);
+        var moveAccounts = remote.Grants.SelectMany(grant => grant.MoveAccountIds).ToHashSet(StringComparer.Ordinal);
+        var exposeMove = options.Accounts.Any(account => account.Writes?.Move == true && moveAccounts.Contains(account.Id));
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection();
@@ -109,9 +108,7 @@ public static class ConnectorHost
         {
             var issuer = context.User.FindFirstValue("iss");
             var subject = context.User.FindFirstValue("sub");
-            var scopes = context.User.FindAll("scope").Concat(context.User.FindAll("scp"))
-                .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-            return issuer == remote.Issuer && subject is not null && scopes.Contains(remote.RequiredScope, StringComparer.Ordinal)
+            return issuer == remote.Issuer && subject is not null && HttpAccessContext.HasScope(context.User, remote.RequiredScope)
                 && remote.Grants.Any(g => g.Subject == subject);
         })));
         builder.Services.AddRateLimiter(rate =>
@@ -124,7 +121,12 @@ public static class ConnectorHost
                     context.User.FindFirstValue("sub") ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                     _ => new TokenBucketRateLimiterOptions { TokenLimit = 10, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromSeconds(1), AutoReplenishment = true, QueueLimit = 0 })));
         });
-        builder.Services.AddMcpServer().WithHttpTransport().WithTools<MailTools>();
+        var mcp = builder.Services.AddMcpServer().WithHttpTransport().WithTools<MailTools>();
+        if (exposeMove)
+        {
+            AddWriteTools(builder.Services);
+            mcp.WithTools([CreateWriteTool(nameof(MailWriteTools.MoveMessage))]);
+        }
         var app = builder.Build();
         app.Use(async (context, next) =>
         {
@@ -151,7 +153,7 @@ public static class ConnectorHost
         {
             resource = remote.ResourceUrl,
             authorization_servers = new[] { remote.Issuer },
-            scopes_supported = new[] { remote.RequiredScope },
+            scopes_supported = exposeMove ? new[] { remote.RequiredScope, RemoteOptions.MoveScope } : new[] { remote.RequiredScope },
             bearer_methods_supported = new[] { "header" }
         })).AllowAnonymous();
         app.MapMcp("/mcp").RequireAuthorization("mail");
@@ -164,6 +166,16 @@ public static class ConnectorHost
         if (serviceOverride is null) services.AddSingleton<IMailReadService>(_ => new MailReadService(options));
         else services.AddSingleton(serviceOverride);
     }
+
+    private static void AddWriteTools(IServiceCollection services) =>
+        services.AddSingleton(provider => new MailWriteTools(
+            (IMailWriteService)provider.GetRequiredService<IMailReadService>(),
+            provider.GetRequiredService<IRequestAccessContext>(), provider.GetRequiredService<ConnectorOptions>(),
+            provider.GetRequiredService<ILogger<MailWriteTools>>()));
+
+    private static McpServerTool CreateWriteTool(string method) =>
+        McpServerTool.Create(typeof(MailWriteTools).GetMethod(method)!,
+            request => request.Services!.GetRequiredService<MailWriteTools>());
 
     private static void ValidateGrants(ConnectorOptions options, IEnumerable<string> allowed)
     {
@@ -199,7 +211,13 @@ internal sealed class HttpAccessContext(IHttpContextAccessor accessor, RemoteOpt
                 throw new ConnectorException(ErrorCodes.AccessDenied);
             var grant = options.Grants.SingleOrDefault(g => g.Subject == subject);
             if (grant is null) throw new ConnectorException(ErrorCodes.AccessDenied);
-            return new RequestIdentity(issuer, subject, grant.AccountIds);
+            var moveAccounts = HasScope(user, RemoteOptions.MoveScope) ? grant.MoveAccountIds : [];
+            return new RequestIdentity(issuer, subject, grant.AccountIds, moveAccounts: moveAccounts);
         }
     }
+
+    internal static bool HasScope(ClaimsPrincipal user, string scope) =>
+        user.FindAll("scope").Concat(user.FindAll("scp"))
+            .SelectMany(claim => claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Contains(scope, StringComparer.Ordinal);
 }

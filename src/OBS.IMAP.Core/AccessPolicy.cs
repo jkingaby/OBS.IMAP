@@ -5,8 +5,10 @@ namespace OBS.IMAP.Core;
 public sealed class RequestIdentity
 {
     private readonly FrozenSet<string> allowedAccounts;
+    private readonly FrozenSet<string> moveAccounts;
 
-    public RequestIdentity(string issuer, string subject, IEnumerable<string> allowedAccounts, bool allowWrites = false)
+    public RequestIdentity(string issuer, string subject, IEnumerable<string> allowedAccounts, bool allowWrites = false,
+        IEnumerable<string>? moveAccounts = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
@@ -14,6 +16,7 @@ public sealed class RequestIdentity
         Issuer = issuer;
         Subject = subject;
         this.allowedAccounts = allowedAccounts.ToFrozenSet(StringComparer.Ordinal);
+        this.moveAccounts = (moveAccounts ?? []).ToFrozenSet(StringComparer.Ordinal);
         AllowWrites = allowWrites;
     }
 
@@ -23,6 +26,7 @@ public sealed class RequestIdentity
     public IReadOnlySet<string> AllowedAccounts => allowedAccounts;
     public bool AllowWrites { get; }
     public bool CanAccess(string accountId) => allowedAccounts.Contains(accountId);
+    public bool CanMove(string accountId) => CanAccess(accountId) && (AllowWrites || moveAccounts.Contains(accountId));
 }
 
 public sealed class AccountCatalog

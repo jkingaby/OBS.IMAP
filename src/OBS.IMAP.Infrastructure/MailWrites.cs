@@ -16,12 +16,14 @@ public sealed partial class MailReadService
     {
         InputValidator.Message(message);
         InputValidator.Folder(destination);
-        var writes = RequireWrites(identity, message.AccountId);
-        if (!writes.Move) throw new ConnectorException(ErrorCodes.AccessDenied);
+        var account = catalog.RequireAccount(identity, message.AccountId);
+        if (!identity.CanMove(message.AccountId) || account.Writes is not { Move: true } writes)
+            throw new ConnectorException(ErrorCodes.AccessDenied);
         return ExecuteAsync(identity, message.AccountId, async (client, token) =>
         {
             var folder = await client.GetFolderAsync(destination, token);
-            if (!writes.Trash && (folder.Attributes.HasFlag(FolderAttributes.Trash) || folder.FullName == writes.TrashFolder))
+            if ((!identity.AllowWrites || !writes.Trash)
+                && (folder.Attributes.HasFlag(FolderAttributes.Trash) || folder.FullName == writes.TrashFolder))
                 throw new ConnectorException(ErrorCodes.AccessDenied);
             return await MoveMessageAsync(client, message, folder, token);
         }, cancellationToken, retry: false);

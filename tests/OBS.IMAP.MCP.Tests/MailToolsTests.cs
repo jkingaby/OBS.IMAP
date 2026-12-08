@@ -98,11 +98,12 @@ internal sealed class TestAccess(RequestIdentity identity) : IRequestAccessConte
     public RequestIdentity Identity => identity;
 }
 
-internal sealed class TestMailService : IMailReadService
+internal sealed class TestMailService : IMailReadService, IMailWriteService
 {
     public bool Fail { get; init; }
     public bool Large { get; init; }
     public RequestIdentity? LastIdentity { get; private set; }
+    public MessageReference? LastMove { get; private set; }
     public Task<IReadOnlyList<AccountInfo>> ListAccountsAsync(RequestIdentity identity, CancellationToken cancellationToken = default)
     {
         LastIdentity = identity;
@@ -116,5 +117,16 @@ internal sealed class TestMailService : IMailReadService
     public Task<MessageContent> GetMessageAsync(RequestIdentity identity, MessageReference message, bool includeHtml = false, CancellationToken cancellationToken = default) => throw Denied();
     public Task<MessageStructure> GetMessageStructureAsync(RequestIdentity identity, MessageReference message, CancellationToken cancellationToken = default) => throw Denied();
     public Task<AttachmentContent> GetAttachmentAsync(RequestIdentity identity, MessageReference message, string partId, CancellationToken cancellationToken = default) => throw Denied();
+    public Task<MailboxWriteResult> MoveAsync(RequestIdentity identity, MessageReference message, string destination, CancellationToken cancellationToken)
+    {
+        LastIdentity = identity;
+        LastMove = message;
+        return Task.FromResult(new MailboxWriteResult(destination, null));
+    }
+
+    public Task<MailboxWriteResult> TrashAsync(RequestIdentity identity, MessageReference message, CancellationToken cancellationToken) => throw Denied();
+    public Task<MailboxWriteResult> CreateDraftAsync(RequestIdentity identity, string accountId, MailComposition message, CancellationToken cancellationToken) => throw Denied();
+    public Task<SendResult> SendAsync(RequestIdentity identity, string accountId, MailComposition message,
+        Func<SendPreview, CancellationToken, Task<bool>> confirm, CancellationToken cancellationToken) => throw Denied();
     private static ConnectorException Denied() => new(ErrorCodes.AccessDenied);
 }

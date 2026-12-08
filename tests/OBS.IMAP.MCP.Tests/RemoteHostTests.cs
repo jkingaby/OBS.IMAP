@@ -34,6 +34,9 @@ public sealed class RemoteHostTests
     [InlineData("null-grants")]
     [InlineData("null-grant")]
     [InlineData("null-account-ids")]
+    [InlineData("null-move-ids")]
+    [InlineData("move-without-read-grant")]
+    [InlineData("same-read-and-move-scope")]
     public void Malformed_remote_configuration_is_rejected_safely(string mutation)
     {
         var options = new RemoteOptions
@@ -51,6 +54,12 @@ public sealed class RemoteHostTests
             case "null-grants": options.Grants = null!; break;
             case "null-grant": options.Grants = [null!]; break;
             case "null-account-ids": options.Grants = [new RemoteGrant { Subject = "alice", AccountIds = null! }]; break;
+            case "null-move-ids": options.Grants = [new RemoteGrant { Subject = "alice", MoveAccountIds = null! }]; break;
+            case "move-without-read-grant": options.Grants = [new RemoteGrant { Subject = "alice", MoveAccountIds = ["mailbox-a"] }]; break;
+            case "same-read-and-move-scope":
+                options.RequiredScope = "mail.move";
+                options.Grants = [new RemoteGrant { Subject = "alice", AccountIds = ["mailbox-a"], MoveAccountIds = ["mailbox-a"] }];
+                break;
         }
         Assert.Throws<InvalidOperationException>(options.Validate);
     }
@@ -67,6 +76,46 @@ public sealed class RemoteHostTests
         var metadata = await client.GetStringAsync(fixture.Address + "/.well-known/oauth-protected-resource");
         Assert.Contains("https://mail.example.test/mcp", metadata);
         Assert.DoesNotContain("mailbox-a", metadata);
+        Assert.DoesNotContain("mail.move", metadata);
+    }
+
+    [Theory]
+    [InlineData("alice", "mail.read mail.move", "mailbox-a", true)]
+    [InlineData("alice", "mail.read", "mailbox-a", false)]
+    [InlineData("alice", "mail.read mail.move", "mailbox-b", false)]
+    [InlineData("bob", "mail.read mail.move", "mailbox-a", false)]
+    public async Task Remote_move_requires_scope_and_account_grant(string subject, string scopes, string account, bool permitted)
+    {
+        await using var fixture = await RemoteFixture.StartAsync(enableMove: true);
+        using var http = new HttpClient();
+        Assert.Contains("mail.move", await http.GetStringAsync(fixture.Address + "/.well-known/oauth-protected-resource"));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(fixture.Address + "/mcp"),
+            TransportMode = HttpTransportMode.StreamableHttp,
+            AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + fixture.Token("obs-imap", subject, scopes) }
+        });
+        await using var client = await McpClient.CreateAsync(transport, cancellationToken: deadline.Token);
+        var tools = await client.ListToolsAsync(cancellationToken: deadline.Token);
+        Assert.Equal("move_message", Assert.Single(tools, tool => tool.ProtocolTool.Annotations?.ReadOnlyHint != true).Name);
+        var message = new MessageReference(account, "INBOX", 42, 7);
+        var result = await client.CallToolAsync("move_message", new Dictionary<string, object?>
+        {
+            ["message"] = message,
+            ["destination"] = "Archive"
+        }, cancellationToken: deadline.Token);
+        if (permitted)
+        {
+            Assert.NotEqual(true, result.IsError);
+            Assert.Equal(message, fixture.Service.LastMove);
+            Assert.False(fixture.Service.LastIdentity!.AllowWrites);
+        }
+        else
+        {
+            Assert.True(result.IsError);
+            Assert.Null(fixture.Service.LastMove);
+        }
     }
 
     [Theory]
@@ -176,7 +225,7 @@ internal sealed class RemoteFixture : IAsyncDisposable
     public string Address { get; }
     public TestMailService Service { get; }
 
-    public static async Task<RemoteFixture> StartAsync()
+    public static async Task<RemoteFixture> StartAsync(bool enableMove = false)
     {
         var rsa = RSA.Create(2048);
         var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
@@ -187,7 +236,12 @@ internal sealed class RemoteFixture : IAsyncDisposable
             ResourceUrl = "https://mail.example.test/mcp",
             Port = 0,
             AllowedHosts = ["127.0.0.1"],
-            Grants = [new RemoteGrant { Subject = "alice", AccountIds = ["mailbox-a"] }, new RemoteGrant { Subject = "bob", AccountIds = ["mailbox-b"] }]
+            Grants =
+            [
+                new RemoteGrant { Subject = "alice", AccountIds = enableMove ? ["mailbox-a", "mailbox-b"] : ["mailbox-a"],
+                    MoveAccountIds = enableMove ? ["mailbox-a"] : [] },
+                new RemoteGrant { Subject = "bob", AccountIds = enableMove ? ["mailbox-a"] : ["mailbox-b"] }
+            ]
         };
         var options = new ConnectorOptions
         {

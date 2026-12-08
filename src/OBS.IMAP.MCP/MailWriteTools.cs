@@ -15,7 +15,13 @@ public sealed class MailWriteTools(IMailWriteService service, IRequestAccessCont
     [McpServerTool(Name = "move_message", ReadOnly = false, Destructive = true, Idempotent = false)]
     [Description("Move one message to an existing folder in the same account. Requires the account's Move permission.")]
     public Task<CallToolResult> MoveMessage(MessageReference message, string destination, CancellationToken cancellationToken) =>
-        Run(ct => service.MoveAsync(access.Identity, message, destination, ct), cancellationToken);
+        Run(ct =>
+        {
+            InputValidator.Message(message);
+            var identity = access.Identity;
+            if (!identity.CanMove(message.AccountId)) throw new ConnectorException(ErrorCodes.AccessDenied);
+            return service.MoveAsync(identity, message, destination, ct);
+        }, cancellationToken);
 
     [McpServerTool(Name = "trash_message", ReadOnly = false, Destructive = true, Idempotent = false)]
     [Description("Move one message to the account's configured Trash folder. Requires the account's Trash permission.")]
